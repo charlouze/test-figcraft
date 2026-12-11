@@ -8,7 +8,7 @@
 // other change. Auth: the SDK's bundled Claude Code uses your `claude` login, or
 // ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN (a LiteLLM proxy, for example) when they are set.
 import { execFileSync, spawn } from "node:child_process";
-import { createReadStream, existsSync, mkdirSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -21,6 +21,9 @@ const ROOT = import.meta.dirname;
 const PUBLIC = join(ROOT, "public");
 const DATA = join(ROOT, "data");
 const TEMPLATE = process.env.FIGCRAFT_TEMPLATE ?? join(ROOT, "templates", "blank.figcraft");
+// A folder of .figcraft library files (components, icons, layouts…): the agent enables each one.
+const DESIGN_SYSTEM = process.env.FIGCRAFT_DESIGN_SYSTEM;
+const libraries = DESIGN_SYSTEM ? readdirSync(DESIGN_SYSTEM).filter((f) => f.endsWith(".figcraft")).map((f) => join(DESIGN_SYSTEM, f)) : [];
 const exe = (name: string) => join(ROOT, "tools", "bin", process.platform === "win32" ? `${name}.exe` : name);
 
 const SYSTEM_PROMPT = `Tu es un designer produit qui travaille en direct avec une équipe (PO, UX, métier) pendant une réunion.
@@ -28,7 +31,8 @@ Tu dessines dans FigCraft avec les outils figcraft. L'équipe voit le fichier de
 Travaille toujours dans le fichier de l'atelier, celui que tu as rejoint avec collab.join (le document actif).
 Réponds en français, en phrases courtes : ton interlocuteur regarde surtout la maquette.
 Quand tu as fini une étape visible, prends une capture d'écran pour vérifier ton travail et corrige ce qui ne va pas.
-Au début de chaque tour, lis les commentaires non résolus du fichier (comment.list). Traite ceux qui te demandent un changement, puis marque-les comme résolus.`;
+Au début de chaque tour, lis les commentaires non résolus du fichier (comment.list). Traite ceux qui te demandent un changement, puis marque-les comme résolus.
+Quand des bibliothèques du design system sont activées (library.list {assets: true}), construis avec elles : leurs composants (library.place, library.import puis instance.create), leurs styles (library.applyStyle) et leurs variables (library.bindVariable). Ne dessine un élément toi-même que s'il n'existe pas dans le design system, et dis-le.`;
 
 // --- figcraft-server ----------------------------------------------------------------------------
 
@@ -124,7 +128,7 @@ async function runSession(ws: WebSocket) {
   ws.on("close", () => chat.close());
 
   // The first turn joins the file; the page doesn't see it.
-  chat.push(`Rejoins le fichier de l'atelier : appelle run_command avec {"command": "collab.join", "params": {"link": "${edit}"}}. Réponds seulement « Prêt. »`);
+  chat.push(`Rejoins le fichier de l'atelier : appelle run_command avec {"command": "collab.join", "params": {"link": "${edit}"}}. ${libraries.length ? ` Puis active les bibliothèques du design system : ${libraries.map((p) => `library.add {"path": ${JSON.stringify(p)}}`).join(", ")}.` : ""} Réponds seulement « Prêt. »`);
   let booting = true;
 
   const conversation = query({
@@ -137,6 +141,7 @@ async function runSession(ws: WebSocket) {
         figcraft: {
           command: exe("figcraft-cli"),
           args: ["mcp", "--headless", "--automation-read-root", agentDir, "--automation-write-root", agentDir,
+            ...(DESIGN_SYSTEM ? ["--automation-read-root", DESIGN_SYSTEM] : []),
             "--automation-allow-server", FIGCRAFT_SERVER],
           timeout: 120_000,
           alwaysLoad: true,

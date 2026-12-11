@@ -22,7 +22,9 @@ mise run dev     # http://127.0.0.1:8790
 
 On Linux x86_64 `setup` takes the release binaries. Elsewhere it builds figcraft-cli and
 figcraft-server from source (Rust; MSVC on Windows), which takes a while.
-`FIGCRAFT_TEMPLATE` names another starting file (your design system, for example).
+`FIGCRAFT_TEMPLATE` names another starting file. `FIGCRAFT_DESIGN_SYSTEM` names a folder of `.figcraft`
+library files (components, icons, layouts…, each published with `library.publish` and saved): the
+agent may read it, enables each file as a library when a session starts, and builds with them.
 
 ## Model access
 
