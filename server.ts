@@ -10,11 +10,12 @@
 // ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN (a LiteLLM proxy, for example) when they are set.
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { extname, join, normalize } from "node:path";
+import { basename, extname, join, normalize, resolve, sep } from "node:path";
 import { createSdkMcpServer, query, tool, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { WebSocketServer, type WebSocket } from "ws";
+import { z } from "zod";
 
 const PORT = Number(process.env.PORT ?? 8790);
 const FIGCRAFT_LISTEN = process.env.FIGCRAFT_LISTEN ?? "127.0.0.1:47900";
@@ -48,6 +49,15 @@ Ensuite :
 - Quand des bibliothèques du design system sont activées (library.list {assets: true}), construis avec elles : leurs composants (library.place, library.import puis instance.create), leurs styles (library.applyStyle) et leurs variables (library.bindVariable). Ne dessine un élément toi-même que s'il n'existe pas dans le design system, et dis-le.
 - N'utilise jamais de police d'icônes (Segoe Fluent Icons, Material Icons…) ni de police propre à ton système : l'équipe ne les a pas et verrait des carrés. Les icônes viennent du design system, sinon dessine-les en vecteurs.
 - Continue le grilling avec la maquette sous les yeux.
+
+# Le ticket
+Quand tout est décidé, propose de rédiger le ticket ; rédige-le aussi dès que l'équipe le demande. Appelle l'outil proposer_ticket, qui l'affiche à l'équipe. C'est ce ticket qui partira en développement : il doit se suffire à lui-même.
+- Titre : court, ce que l'utilisateur pourra faire.
+- Contexte : le problème et pour qui, les décisions prises pendant l'atelier, ce qui est hors périmètre.
+- Critères d'acceptation : au moins 3, en syntaxe EARS, un comportement vérifiable chacun. « Le système doit … », « Quand <déclencheur>, le système doit … », « Pendant <état>, le système doit … », « Si <situation indésirable>, alors le système doit … », « Où <option présente>, le système doit … ».
+- Estimation : S, M ou L.
+- Maquettes : les écrans retenus (pas les variantes écartées), exportés en PNG comme l'explique l'outil.
+Si l'équipe demande des changements, corrige et appelle de nouveau proposer_ticket.
 
 Réponds en français, en phrases courtes.`;
 
@@ -148,6 +158,38 @@ async function runSession(ws: WebSocket) {
         const libs = libraries.map((p) => `library.add {"path": ${JSON.stringify(p)}}`).join(", ");
         return { content: [{ type: "text", text: `FigCraft est ouvert pour l'équipe. Rejoins le fichier de l'atelier : run_command avec {"command": "collab.join", "params": {"link": "${mockup.edit}"}}.${libs ? ` Puis active les bibliothèques du design system : ${libs}.` : ""} Ensuite, dessine.` }] };
       }),
+      tool(
+        "proposer_ticket",
+        `Affiche le ticket de la fonctionnalité à l'équipe et l'enregistre. Avant, exporte chaque écran retenu en PNG dans ton dossier de travail : run_command avec {"command": "file.export", "params": {"ids": [<id du cadre>], "format": "png", "scale": 2, "path": "${agentDir.replaceAll("\\", "/")}/<nom>.png"}}, puis donne ces chemins dans maquettes.`,
+        {
+          titre: z.string().min(1),
+          contexte: z.string().min(1),
+          criteres: z.array(z.string().min(1)).min(3).describe("Critères d'acceptation en syntaxe EARS"),
+          estimation: z.enum(["S", "M", "L"]),
+          maquettes: z.array(z.object({ titre: z.string(), chemin: z.string() })).default([]),
+        },
+        async (ticket) => {
+          // The paths come from the model: only PNGs it exported into its own folder are read.
+          const images: { titre: string; file: string; data: Buffer }[] = [];
+          for (const m of ticket.maquettes) {
+            const path = resolve(m.chemin);
+            if (!path.startsWith(agentDir + sep) || !path.endsWith(".png") || !existsSync(path)) {
+              return { content: [{ type: "text", text: `${m.chemin} : exporte d'abord l'écran en PNG dans ${agentDir}.` }], isError: true };
+            }
+            images.push({ titre: m.titre, file: basename(path), data: readFileSync(path) });
+          }
+          const dir = join(DATA, "tickets", `${new Date().toISOString().replace(/[:.]/g, "-")}`);
+          mkdirSync(dir, { recursive: true });
+          for (const image of images) writeFileSync(join(dir, image.file), image.data);
+          writeFileSync(join(dir, "ticket.md"), [
+            `# ${ticket.titre}`, "", `Estimation : ${ticket.estimation}`, "", "## Contexte", "", ticket.contexte, "",
+            "## Critères d'acceptation", "", ...ticket.criteres.map((c) => `- ${c}`), "",
+            ...(images.length ? ["## Maquettes", "", ...images.map((i) => `![${i.titre}](${i.file})`), ""] : []),
+          ].join("\n"));
+          send({ type: "ticket", ...ticket, maquettes: images.map((i) => ({ titre: i.titre, png: i.data.toString("base64") })), dossier: dir });
+          return { content: [{ type: "text", text: "Le ticket est affiché à l'équipe et enregistré. Ne le résume pas : l'équipe l'a sous les yeux. Signale seulement en une ou deux phrases ce que la maquette ne montre pas, puis demande s'il est bon tel quel ou ce qu'il faut changer." }] };
+        },
+      ),
     ],
   });
 

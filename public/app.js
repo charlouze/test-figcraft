@@ -24,6 +24,26 @@ function markdown(text) {
     .replace(/^- /gm, "• ");
 }
 
+// The ticket the agent proposes, as a card. Its text comes from the model: textContent only.
+function showTicket(t) {
+  const card = add("ticket", "");
+  const el = (tag, text, parent = card) => parent.appendChild(Object.assign(document.createElement(tag), { textContent: text }));
+  el("div", `Ticket proposé · estimation ${t.estimation}`).className = "ticket-meta";
+  el("h3", t.titre);
+  el("h4", "Contexte");
+  el("p", t.contexte);
+  el("h4", "Critères d'acceptation");
+  const list = el("ol", "");
+  for (const c of t.criteres) el("li", c, list);
+  if (t.maquettes.length) el("h4", "Maquettes");
+  for (const m of t.maquettes) {
+    const figure = el("figure", "");
+    figure.appendChild(Object.assign(document.createElement("img"), { src: `data:image/png;base64,${m.png}`, alt: m.titre }));
+    el("figcaption", m.titre, figure);
+  }
+  el("div", `Enregistré dans ${t.dossier}`).className = "ticket-meta";
+}
+
 // `window.figcraft` exists once the wasm app has started.
 async function figcraft() {
   while (!frame.contentWindow?.figcraft) await new Promise((r) => setTimeout(r, 100));
@@ -46,6 +66,9 @@ ws.onmessage = async (e) => {
     answer.raw += msg.text;
     answer.innerHTML = markdown(answer.raw);
     log.scrollTop = log.scrollHeight;
+  } else if (msg.type === "ticket") {
+    answer = null;
+    showTicket(msg);
   } else if (msg.type === "tool") {
     answer = null;
     add("tool", `⚙ ${msg.name}`);
