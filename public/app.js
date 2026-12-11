@@ -1,4 +1,5 @@
-// The page: the chat, and FigCraft joined to the session's file with a comment link.
+// The page: the chat, then, once the agent opens the mockup, FigCraft beside it, joined to the
+// workshop's file with a comment link.
 const log = document.getElementById("log");
 const input = document.getElementById("input");
 const frame = document.getElementById("figcraft");
@@ -14,23 +15,36 @@ function add(cls, text) {
   return el;
 }
 
+// The little Markdown the agent writes: bold, inline code, bullets. Escaped first: model text is never HTML.
+function markdown(text) {
+  return text
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/^- /gm, "• ");
+}
+
 // `window.figcraft` exists once the wasm app has started.
 async function figcraft() {
   while (!frame.contentWindow?.figcraft) await new Promise((r) => setTimeout(r, 100));
   return frame.contentWindow.figcraft;
 }
 
-const status = add("meta", "Préparation de l'atelier…");
 let answer = null; // the agent's message being streamed
 ws.onmessage = async (e) => {
   const msg = JSON.parse(e.data);
   if (msg.type === "session") {
-    await (await figcraft()).execute("collab.join", { link: msg.link });
-  } else if (msg.type === "ready") {
-    status.textContent = "Prêt.";
+    document.body.classList.add("mockup");
+    frame.src = "/figcraft/?control";
+    const fc = await figcraft();
+    await fc.execute("collab.join", { link: msg.link });
+    // The joined file opens in a new tab once connected; minimize is per document, so wait for it.
+    for (let i = 0; i < 100 && (await fc.inspect()).name === "Untitled"; i++) await new Promise((r) => setTimeout(r, 100));
+    await fc.execute("view.minimize", { on: true });
   } else if (msg.type === "delta") {
-    answer ??= add("agent", "");
-    answer.textContent += msg.text;
+    answer ??= Object.assign(add("agent", ""), { raw: "" });
+    answer.raw += msg.text;
+    answer.innerHTML = markdown(answer.raw);
     log.scrollTop = log.scrollHeight;
   } else if (msg.type === "tool") {
     answer = null;
@@ -38,6 +52,8 @@ ws.onmessage = async (e) => {
   } else if (msg.type === "done") {
     answer = null;
     add("meta", `${Math.round(msg.ms / 1000)} s${msg.error ? ` · ${msg.error}` : ""}`);
+    // Show the whole mockup once the agent is done with it.
+    frame.contentWindow?.figcraft?.execute("view.zoomFit", {}).catch(() => {});
   }
 };
 ws.onclose = () => add("meta", "Connexion perdue : recharge la page pour un nouvel atelier.");

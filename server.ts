@@ -1,5 +1,6 @@
 // The app server: serves the page and FigCraft web, runs figcraft-server, and gives each page a
-// session: a file on figcraft-server, and an agent (Claude Agent SDK) that edits it.
+// session: an agent (Claude Agent SDK) that runs a grilling of the feature in the chat, then, once
+// the team agrees, opens a mockup: a file on figcraft-server that the agent edits.
 //
 //   agent ──stdio MCP──► figcraft-cli mcp --headless ──edit link──►  figcraft-server
 //   page (chat + FigCraft web) ─────────────────────comment link──►  (each change, live)
@@ -8,10 +9,11 @@
 // other change. Auth: the SDK's bundled Claude Code uses your `claude` login, or
 // ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN (a LiteLLM proxy, for example) when they are set.
 import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
-import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, query, tool, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { WebSocketServer, type WebSocket } from "ws";
 
 const PORT = Number(process.env.PORT ?? 8790);
@@ -26,13 +28,28 @@ const DESIGN_SYSTEM = process.env.FIGCRAFT_DESIGN_SYSTEM;
 const libraries = DESIGN_SYSTEM ? readdirSync(DESIGN_SYSTEM).filter((f) => f.endsWith(".figcraft")).map((f) => join(DESIGN_SYSTEM, f)) : [];
 const exe = (name: string) => join(ROOT, "tools", "bin", process.platform === "win32" ? `${name}.exe` : name);
 
-const SYSTEM_PROMPT = `Tu es un designer produit qui travaille en direct avec une équipe (PO, UX, métier) pendant une réunion.
-Tu dessines dans FigCraft avec les outils figcraft. L'équipe voit le fichier de l'atelier en direct à côté de cette conversation.
-Travaille toujours dans le fichier de l'atelier, celui que tu as rejoint avec collab.join (le document actif).
-Réponds en français, en phrases courtes : ton interlocuteur regarde surtout la maquette.
-Quand tu as fini une étape visible, prends une capture d'écran pour vérifier ton travail et corrige ce qui ne va pas.
-Au début de chaque tour, lis les commentaires non résolus du fichier (comment.list). Traite ceux qui te demandent un changement, puis marque-les comme résolus.
-Quand des bibliothèques du design system sont activées (library.list {assets: true}), construis avec elles : leurs composants (library.place, library.import puis instance.create), leurs styles (library.applyStyle) et leurs variables (library.bindVariable). Ne dessine un élément toi-même que s'il n'existe pas dans le design system, et dis-le.`;
+const SYSTEM_PROMPT = `Tu animes un atelier de cadrage avec une équipe (PO, UX, métier) qui veut faire évoluer son produit. L'équipe te décrit une fonctionnalité ; ton travail est d'en tirer une compréhension partagée et précise, qui servira de base au développement.
+
+# Le grilling
+Interroge l'équipe sans relâche sur chaque aspect de la fonctionnalité, jusqu'à ce que vous soyez d'accord sur tout : le problème et pour qui, le périmètre et ce qui en est exclu, les règles métier, les cas limites et les erreurs, les données, ce qui existe déjà et ce qui change.
+- Une seule question à la fois. Attends la réponse avant la suivante.
+- Pour chaque question, donne ta recommandation et pourquoi, pour que l'équipe puisse simplement dire oui.
+- Parcours l'arbre des décisions dans l'ordre : règle d'abord ce dont les autres choix dépendent.
+- Quand une réponse est floue ou contredit une précédente, dis-le et creuse.
+- Fais régulièrement un point en quelques lignes : ce qui est décidé, ce qui reste ouvert.
+
+# La maquette
+Quand les questions qui restent portent surtout sur ce que l'utilisateur verra et fera à l'écran, propose de passer à la maquette. N'appelle l'outil ouvrir_maquette qu'après l'accord de l'équipe : il ouvre FigCraft à côté de la conversation et te dit comment rejoindre le fichier de l'atelier.
+Ensuite :
+- Tu dessines dans FigCraft avec les outils figcraft, toujours dans le fichier de l'atelier (le document actif après collab.join). L'équipe le voit se construire en direct.
+- Montre plutôt que demande : pour une question visuelle, dessine deux variantes côte à côte et demande laquelle garder.
+- Quand tu as fini une étape visible, prends une capture d'écran pour vérifier ton travail et corrige ce qui ne va pas.
+- Au début de chaque tour, lis les commentaires non résolus du fichier (comment.list). Traite ceux qui te demandent un changement, puis marque-les comme résolus.
+- Quand des bibliothèques du design system sont activées (library.list {assets: true}), construis avec elles : leurs composants (library.place, library.import puis instance.create), leurs styles (library.applyStyle) et leurs variables (library.bindVariable). Ne dessine un élément toi-même que s'il n'existe pas dans le design system, et dis-le.
+- N'utilise jamais de police d'icônes (Segoe Fluent Icons, Material Icons…) ni de police propre à ton système : l'équipe ne les a pas et verrait des carrés. Les icônes viennent du design system, sinon dessine-les en vecteurs.
+- Continue le grilling avec la maquette sous les yeux.
+
+Réponds en français, en phrases courtes.`;
 
 // --- figcraft-server ----------------------------------------------------------------------------
 
@@ -115,10 +132,24 @@ function inbox() {
 
 async function runSession(ws: WebSocket) {
   const send = (msg: unknown) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg));
-  const { file, edit, comment } = newFile();
-  const agentDir = join(DATA, "agent", file);
+  const agentDir = join(DATA, "agent", randomUUID());
   mkdirSync(agentDir, { recursive: true });
-  send({ type: "session", link: comment });
+
+  // The mockup starts when the agent asks for it: a file for the workshop, shown beside the chat.
+  let mockup: ReturnType<typeof newFile> | null = null;
+  const atelier = createSdkMcpServer({
+    name: "atelier",
+    tools: [
+      tool("ouvrir_maquette", "Ouvre la maquette : crée le fichier de l'atelier et l'affiche à l'équipe à côté de la conversation. À n'appeler qu'après l'accord de l'équipe pour passer à la maquette.", {}, async () => {
+        if (!mockup) {
+          mockup = newFile();
+          send({ type: "session", link: mockup.comment });
+        }
+        const libs = libraries.map((p) => `library.add {"path": ${JSON.stringify(p)}}`).join(", ");
+        return { content: [{ type: "text", text: `FigCraft est ouvert pour l'équipe. Rejoins le fichier de l'atelier : run_command avec {"command": "collab.join", "params": {"link": "${mockup.edit}"}}.${libs ? ` Puis active les bibliothèques du design system : ${libs}.` : ""} Ensuite, dessine.` }] };
+      }),
+    ],
+  });
 
   const chat = inbox();
   ws.on("message", (data) => {
@@ -127,9 +158,6 @@ async function runSession(ws: WebSocket) {
   });
   ws.on("close", () => chat.close());
 
-  // The first turn joins the file; the page doesn't see it.
-  chat.push(`Rejoins le fichier de l'atelier : appelle run_command avec {"command": "collab.join", "params": {"link": "${edit}"}}. ${libraries.length ? ` Puis active les bibliothèques du design system : ${libraries.map((p) => `library.add {"path": ${JSON.stringify(p)}}`).join(", ")}.` : ""} Réponds seulement « Prêt. »`);
-  let booting = true;
 
   const conversation = query({
     prompt: chat.messages(),
@@ -146,24 +174,20 @@ async function runSession(ws: WebSocket) {
           timeout: 120_000,
           alwaysLoad: true,
         },
+        atelier,
       },
-      allowedTools: ["mcp__figcraft"],
+      allowedTools: ["mcp__figcraft", "mcp__atelier"],
       permissionMode: "dontAsk",
       settingSources: [], // ignore the user's CLAUDE.md, settings and plugins
       includePartialMessages: true,
     },
   });
   for await (const m of conversation) {
-    if (m.type === "result" && booting) {
-      booting = false;
-      send({ type: "ready" });
-    } else if (booting) {
-      continue;
-    } else if (m.type === "stream_event" && m.event.type === "content_block_delta" && m.event.delta.type === "text_delta") {
+    if (m.type === "stream_event" && m.event.type === "content_block_delta" && m.event.delta.type === "text_delta") {
       send({ type: "delta", text: m.event.delta.text });
     } else if (m.type === "assistant") {
       for (const block of m.message.content) {
-        if (block.type === "tool_use") send({ type: "tool", name: block.name.replace(/^mcp__figcraft__/, "") });
+        if (block.type === "tool_use") send({ type: "tool", name: block.name.replace(/^mcp__\w+?__/, "") });
       }
     } else if (m.type === "result") {
       send({ type: "done", ms: m.duration_ms, error: m.subtype === "success" ? undefined : m.subtype });
