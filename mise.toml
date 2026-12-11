@@ -1,0 +1,18 @@
+[tools]
+node = "26"
+rust = "1.95"
+
+[env]
+FIGCRAFT_VERSION = "0.20.0"
+
+[tasks.setup]
+description = "Install deps, fetch the FigCraft web build, build the bridge"
+run = [
+  "npm install",
+  "node scripts/fetch-figcraft-web.ts",
+  "cargo build --release -p figcraft-bridge",
+]
+
+[tasks.dev]
+description = "Start the app on http://127.0.0.1:8790"
+run = "node server.ts"
