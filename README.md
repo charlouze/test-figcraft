@@ -4,22 +4,25 @@ A chat page beside [FigCraft](https://github.com/storytold/figcraft) web: a Clau
 FigCraft while you talk with it. FigCraft is used as released, not forked.
 
 ```
-page (chat + <iframe /figcraft/?control>)
-  ▲ WebSocket
-server.ts ── Claude Agent SDK ──stdio MCP──► figcraft-bridge (FigCraft's own MCP server)
-  ▲                                              │
-  └──────────── TCP: each tool call ◄────────────┘   → run in the page by window.figcraft.request
+agent: Claude Agent SDK ──stdio MCP──► figcraft-cli mcp --headless ──edit link──►    figcraft-server
+page: chat + FigCraft web (<iframe /figcraft/?control>) ─────comment link──►  (live)
 ```
+
+Each page gets its own session: a copy of `templates/blank.figcraft` on figcraft-server, and an agent
+that edits it. The page joins with a comment link: people look and comment, and the server refuses
+any other change.
 
 ## Run
 
 ```sh
 mise install
-mise run setup   # npm install, FigCraft web download, bridge build (about 8 min the first time)
+mise run setup   # npm install, FigCraft web build, figcraft-cli and figcraft-server
 mise run dev     # http://127.0.0.1:8790
 ```
 
-Open the page in a visible window: FigCraft answers a screenshot only when it can paint.
+On Linux x86_64 `setup` takes the release binaries. Elsewhere it builds figcraft-cli and
+figcraft-server from source (Rust; MSVC on Windows), which takes a while.
+`FIGCRAFT_TEMPLATE` names another starting file (your design system, for example).
 
 ## Model access
 
@@ -38,5 +41,5 @@ FIGCRAFT_PLUS_MODEL = "claude-sonnet-5-5"   # the model name as the proxy knows 
 
 ## Versions
 
-`FIGCRAFT_VERSION` in `mise.toml` and the `figcraft-mcp` tag in `bridge/Cargo.toml` must match: the
-bridge sends the control methods of that FigCraft version.
+`FIGCRAFT_VERSION` in `mise.toml` is the FigCraft release of the web build, the CLI and the server,
+so all three stay the same version.

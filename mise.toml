@@ -1,16 +1,15 @@
 [tools]
 node = "26"
-rust = "1.95"
+rust = "1.95" # only to build figcraft-cli and figcraft-server where there are no release binaries
 
 [env]
 FIGCRAFT_VERSION = "0.20.0"
 
 [tasks.setup]
-description = "Install deps, fetch the FigCraft web build, build the bridge"
+description = "Install deps, fetch FigCraft (web build, CLI, server)"
 run = [
   "npm install",
-  "node scripts/fetch-figcraft-web.ts",
-  "cargo build --release -p figcraft-bridge",
+  "node scripts/fetch-figcraft.ts",
 ]
 
 [tasks.dev]

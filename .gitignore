@@ -1,6 +1,7 @@
 /upstream/
-/target/
 /node_modules/
 /public/figcraft/
 /out/
 /mise.local.toml
+/tools/
+/data/
