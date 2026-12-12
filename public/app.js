@@ -91,5 +91,7 @@ document.getElementById("form").onsubmit = (e) => {
   answer = null;
 };
 input.onkeydown = (e) => {
-  if (e.key === "Enter" && !e.shiftKey) document.getElementById("form").requestSubmit();
+  if (e.key !== "Enter" || e.shiftKey) return;
+  e.preventDefault(); // else the newline lands in the box just emptied
+  document.getElementById("form").requestSubmit();
 };

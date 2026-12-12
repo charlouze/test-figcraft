@@ -1,47 +1,92 @@
 # figcraft-plus
 
-A chat page beside [FigCraft](https://github.com/storytold/figcraft) web: a Claude agent designs in
-FigCraft while you talk with it. FigCraft is used as released, not forked.
+Un atelier de cadrage avec un agent Claude : l'équipe (PO, UX, métier) décrit une fonctionnalité,
+l'agent la cadre avec elle question par question (grilling), puis, quand l'équipe est d'accord, il
+ouvre une maquette dans [FigCraft](https://github.com/storytold/figcraft) web et la dessine en
+direct, avec le design system. L'atelier se termine par un brouillon de ticket (titre, contexte,
+critères d'acceptation EARS, estimation S/M/L) et les captures des écrans retenus.
+
+FigCraft est utilisé tel que publié, sans fork.
+
+## Architecture
 
 ```
-agent: Claude Agent SDK ──stdio MCP──► figcraft-cli mcp --headless ──edit link──►    figcraft-server
-page: chat + FigCraft web (<iframe /figcraft/?control>) ─────comment link──►  (live)
+agent : Claude Agent SDK ──stdio MCP──► figcraft-cli mcp --headless ──lien « modifier »──►  figcraft-server
+page : chat + FigCraft web (<iframe /figcraft/?control>) ────────lien « commenter »──►  (en direct)
 ```
 
-Each page gets its own session: a copy of `templates/blank.figcraft` on figcraft-server, and an agent
-that edits it. The page joins with a comment link: people look and comment, and the server refuses
-any other change.
+- `server.ts` sert la page et FigCraft web, lance `figcraft-server`, et donne à chaque page une
+  session : un agent qui mène le grilling dans le chat.
+- Quand l'équipe accepte de passer à la maquette, l'outil `ouvrir_maquette` de l'agent copie
+  `templates/blank.figcraft` sur `figcraft-server` et affiche FigCraft à côté du chat. L'agent le
+  modifie avec un lien « modifier » ; la page le rejoint avec un lien « commenter » : on regarde,
+  on se déplace, on commente, et le serveur refuse toute autre modification.
+- L'outil `proposer_ticket` affiche le ticket dans le chat et l'enregistre dans
+  `data/tickets/<date>/` (`ticket.md` et les PNG).
 
-## Run
+## Mode opératoire
+
+### 1. Installer
 
 ```sh
-mise install
-mise run setup   # npm install, FigCraft web build, figcraft-cli and figcraft-server
-mise run dev     # http://127.0.0.1:8790
+git clone https://github.com/charlouze/test-figcraft.git && cd test-figcraft
+mise install       # Node 26 (et Rust, utile seulement hors Linux x86_64)
+mise run setup     # npm install, FigCraft web, figcraft-cli et figcraft-server
 ```
 
-On Linux x86_64 `setup` takes the release binaries. Elsewhere it builds figcraft-cli and
-figcraft-server from source (Rust; MSVC on Windows), which takes a while.
-`FIGCRAFT_TEMPLATE` names another starting file. `FIGCRAFT_DESIGN_SYSTEM` names a folder of `.figcraft`
-library files (components, icons, layouts…, each published with `library.publish` and saved): the
-agent may read it, enables each file as a library when a session starts, and builds with them.
+Sur Linux x86_64, `setup` prend les binaires de la release FigCraft. Ailleurs, il compile
+`figcraft-cli` et `figcraft-server` depuis les sources (Rust, et MSVC sous Windows) : compter de
+longues minutes la première fois.
 
-## Model access
+### 2. Configurer
 
-The agent goes through the Claude Agent SDK, which reads its access from the environment:
-
-- nothing set: your local `claude` login (Claude Pro/Max), for trying it on your own machine;
-- a LiteLLM proxy (or any gateway serving the Anthropic Messages API, `/v1/messages`): put it in
-  `mise.local.toml`, which git ignores:
+Créer `mise.local.toml` à la racine (git l'ignore, il ne part jamais sur GitHub) :
 
 ```toml
 [env]
-ANTHROPIC_BASE_URL = "https://litellm.example.internal"
+# Accès au modèle : sans ces deux lignes, l'agent utilise le `claude` connecté de la machine.
+ANTHROPIC_BASE_URL = "https://litellm.example.internal"   # un proxy qui sert /v1/messages
 ANTHROPIC_AUTH_TOKEN = "sk-…"
-FIGCRAFT_PLUS_MODEL = "claude-sonnet-5-5"   # the model name as the proxy knows it
+FIGCRAFT_PLUS_MODEL = "claude-sonnet-5-5"                  # le nom du modèle pour le proxy
+
+# Facultatif : le design system, un dossier de fichiers .figcraft publiés en bibliothèque.
+FIGCRAFT_DESIGN_SYSTEM = "/chemin/vers/le/design-system"
 ```
 
-## Versions
+- **LiteLLM** : reprendre les variables des tâches ECS qui font déjà tourner Claude Code, y compris
+  l'alias du petit modèle (famille Haiku) si elles en définissent un.
+- **Design system** : chaque fichier (composants, icônes…) doit être publié comme bibliothèque
+  (`library.publish` dans FigCraft) puis enregistré. L'agent les active au début de la maquette et
+  construit avec. Les fichiers d'exemples de layouts n'y vont pas.
+- `FIGCRAFT_TEMPLATE` remplace le fichier de départ de la maquette (`templates/blank.figcraft`).
 
-`FIGCRAFT_VERSION` in `mise.toml` is the FigCraft release of the web build, the CLI and the server,
-so all three stay the same version.
+### 3. Lancer
+
+```sh
+mise run dev       # http://127.0.0.1:8790
+```
+
+Ouvrir la page dans un navigateur récent (WebGPU ou WebGL2). Chaque onglet ouvert est un nouvel
+atelier ; recharger la page en démarre un autre.
+
+### 4. Animer un atelier
+
+1. Décrire la fonctionnalité dans le chat. L'agent pose une question à la fois, avec sa
+   recommandation : répondre, ou « je valide ta recommandation ».
+2. Quand il propose de passer à la maquette, accepter : FigCraft s'ouvre à droite. L'agent dessine
+   (souvent deux variantes pour une question visuelle) et continue de poser ses questions.
+3. Pour une remarque sur un élément précis, poser un commentaire dans FigCraft (outil bulle) :
+   l'agent lit les commentaires au début de chaque tour.
+4. Quand tout est décidé, demander le ticket (« rédige le ticket ») et le faire corriger si besoin.
+
+Entrée envoie le message, Maj+Entrée va à la ligne.
+
+## Bon à savoir
+
+- `FIGCRAFT_VERSION` (dans `mise.toml`) fixe la version de FigCraft web, de `figcraft-cli` et de
+  `figcraft-server` : les trois restent à la même version.
+- La barre d'onglets de FigCraft est masquée en décalant l'iframe de 40 px (`public/index.html`) :
+  à revoir si une autre version de FigCraft change sa hauteur.
+- `data/` (fichiers des ateliers, tickets) et `upstream/` (un clone de FigCraft, pour lire son code)
+  sont ignorés par git.
+- Le ticket n'est pas encore envoyé à la plateforme : il reste en Markdown dans `data/tickets/`.
