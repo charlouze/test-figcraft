@@ -59,6 +59,10 @@ FIGCRAFT_DESIGN_SYSTEM = "/chemin/vers/le/design-system"
   (`library.publish` dans FigCraft) puis enregistré. L'agent les active au début de la maquette et
   construit avec. Les fichiers d'exemples de layouts n'y vont pas.
 - `FIGCRAFT_TEMPLATE` remplace le fichier de départ de la maquette (`templates/blank.figcraft`).
+- `FIGCRAFT_PUBLIC_SERVER` : l'adresse de `figcraft-server` vue des navigateurs (en production, celle
+  derrière le load balancer, `wss://…/`). Le serveur l'écrit dans la page de FigCraft web
+  (`<meta name="figcraft-server">`) : son partage en ligne, ses codes et sa liste d'équipe passent
+  par ce serveur, jamais par le serveur public intégré (`collab.craftapps.dev`).
 
 ### 3. Lancer
 

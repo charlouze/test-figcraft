@@ -20,6 +20,8 @@ import { z } from "zod";
 const PORT = Number(process.env.PORT ?? 8790);
 const FIGCRAFT_LISTEN = process.env.FIGCRAFT_LISTEN ?? "127.0.0.1:47900";
 const FIGCRAFT_SERVER = `ws://${FIGCRAFT_LISTEN}/`;
+// figcraft-server as browsers reach it (behind the load balancer in production: wss://…/).
+const FIGCRAFT_PUBLIC_SERVER = process.env.FIGCRAFT_PUBLIC_SERVER ?? FIGCRAFT_SERVER;
 const ROOT = import.meta.dirname;
 const PUBLIC = join(ROOT, "public");
 const DATA = join(ROOT, "data");
@@ -111,6 +113,12 @@ const http = createServer((req, res) => {
   if (!file.startsWith(PUBLIC)) return void res.writeHead(403).end();
   if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
   if (!existsSync(file)) return void res.writeHead(404).end("not found");
+  if (file === join(PUBLIC, "figcraft", "index.html")) {
+    // FigCraft web shares to this server instead of its built-in public one (collab.craftapps.dev).
+    const meta = `<meta name="figcraft-server" content="${FIGCRAFT_PUBLIC_SERVER.replace(/"/g, "&quot;")}">`;
+    res.writeHead(200, { "Content-Type": TYPES[".html"], "Cache-Control": "no-cache" });
+    return void res.end(readFileSync(file, "utf8").replace("</head>", `${meta}</head>`));
+  }
   res.writeHead(200, { "Content-Type": TYPES[extname(file)] ?? "application/octet-stream" });
   createReadStream(file).pipe(res);
 });
