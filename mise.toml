@@ -4,6 +4,7 @@ rust = "1.95" # only to build figcraft-cli and figcraft-server where there are n
 
 [env]
 FIGCRAFT_VERSION = "0.20.0"
+FIGCRAFT_COMMIT = "7caa0f2a188a0ce83e7d50562dfff50d81705d20" # the commit tag v0.20.0 points at
 
 [tasks.setup]
 description = "Install deps, fetch FigCraft (web build, CLI, server)"

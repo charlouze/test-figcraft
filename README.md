@@ -85,6 +85,12 @@ Entrée envoie le message, Maj+Entrée va à la ligne.
 
 - `FIGCRAFT_VERSION` (dans `mise.toml`) fixe la version de FigCraft web, de `figcraft-cli` et de
   `figcraft-server` : les trois restent à la même version.
+- Tout ce que `setup` télécharge doit correspondre à son empreinte SHA-256 de
+  `scripts/figcraft.sha256`, versionnée dans git : un fichier différent est refusé. Pour changer de
+  version, recopier les lignes voulues depuis le `SHA256SUMS.txt` de la nouvelle release (après avoir
+  vérifié sa signature) et mettre à jour `FIGCRAFT_VERSION` et `FIGCRAFT_COMMIT` (le commit du tag,
+  utilisé quand il faut compiler). `FIGCRAFT_RELEASE_URL` remplace GitHub par un miroir interne
+  (registre d'artefacts) qui sert les mêmes fichiers.
 - La barre d'onglets de FigCraft est masquée en décalant l'iframe de 40 px (`public/index.html`) :
   à revoir si une autre version de FigCraft change sa hauteur.
 - `data/` (fichiers des ateliers, tickets) et `upstream/` (un clone de FigCraft, pour lire son code)
